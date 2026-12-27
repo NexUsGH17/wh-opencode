@@ -496,7 +496,7 @@ namespace WhaleFocus
             var companion=MakeButton(strip,"Companion",font,261,8,65,38,Color.clear,null,out var title,14);
             title.text="陪伴";
             var menu=companionMenu=MakeRect("CompanionOptions",strip);
-            At(menu,0,62,334,413);
+            At(menu,0,62,334,457);
             Skin(menu,UiTheme.CardBg,18).raycastTarget=true;
             var info=At(MakeLabel("Cost",menu,font,14,UiTheme.Body,TextAnchor.MiddleCenter),8,6,318,26);
             var active=MakeButton(menu,"Live",font,10,38,154,38,UiTheme.Track,null,out var live,14);
@@ -517,6 +517,9 @@ namespace WhaleFocus
             var preview=At(MakeLabel("Plan",menu,font,12,UiTheme.Secondary,TextAnchor.MiddleCenter),10,294,314,68);
             preview.resizeTextForBestFit=true;preview.resizeTextMinSize=10;preview.resizeTextMaxSize=12;
             var background=MakeButton(menu,"Background",font,10,366,314,36,UiTheme.Track,null,out var backgroundText,13);
+            var audition=MakeButton(menu,"PreviewVoice",font,10,410,154,36,UiTheme.Track,null,out var previewVoiceText,14);
+            var replay=MakeButton(menu,"ReplayVoice",font,170,410,154,36,UiTheme.Track,null,out var replayText,14);
+            replayText.text="重听回复";
             BuildTimerMenu(strip,font);
             companion.onClick.AddListener(()=>{CloseMusic();if(weatherMenu)weatherMenu.gameObject.SetActive(false);if(appearanceMenu)appearanceMenu.gameObject.SetActive(false);timerMenu.gameObject.SetActive(false);menu.gameObject.SetActive(!menu.gameObject.activeSelf);});
             bindCompanion=(service,timer)=>{
@@ -533,6 +536,9 @@ namespace WhaleFocus
                 silent.onClick.AddListener(mode.Silence);
                 companion.onClick.AddListener(()=>{if(!menu.gameObject.activeSelf)mode.CloseOptions();});
                 active.onClick.AddListener(mode.ToggleActive);
+                mode.BindVoice(previewVoiceText);
+                audition.onClick.AddListener(mode.PreviewVoice);
+                replay.onClick.AddListener(mode.Replay);
                 read.onClick.AddListener(mode.ToggleRead);
                 listen.onClick.AddListener(mode.Listen);
             };

@@ -40,3 +40,10 @@ CC 协议是为**作品**设计的，不是为**软件**设计的；把 CC 直�
 - 代码可以被单独复用（包括用于商业项目）
 - 素材单独受 CC 约束
 - 两者的边界清晰，随时可按需替换素材而不影响代码授权
+
+
+## 本地朗读
+
+主包内含语音模型、推理脚本和两段 AI 合成问候语。yu1 大肥鱼（yu01）由 [@铭言sir](https://space.bilibili.com/386992101) 发布，[模型与索引](https://modelscope.cn/models/seed200/MYSIR_DFY_YU1) 未改动。模型、索引和随包固定试听按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 提供，须署名、限非商业用途、改编时按相同方式共享。项目自有代码的 MIT 许可不涵盖这些材料。
+
+底声由 Hexgrad 的 [Kokoro-82M v1.1 zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) 生成。Kokoro 的 ONNX 卷积已为本机推理转换，保留 Apache-2.0 许可。另使用 RVC、HuBERT、RMVPE、PyTorch、ONNX Runtime 和 FAISS。详见[配音署名与使用说明](docs/Voice.txt)及发行包内的第三方许可。

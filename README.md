@@ -2,9 +2,18 @@
 
 WH-OP 是集成 OpenCode 的 WhaleFocus 桌面番茄钟。八位角色可以陪你专注、听歌和聊天。需要她帮你看项目时，选择一个文件夹，在房间里交代任务。她会转向电脑，屏幕和字幕会显示进度。需要你确认操作时，任务会暂停。
 
-**[下载 WH-OP v1.0 · Windows x64 完整包](https://github.com/NexUsGH17/wh-opencode/releases/download/v1.0/WH-OP-v1.0-Windows-x64.zip)**　[版本说明](https://github.com/NexUsGH17/wh-opencode/releases/tag/v1.0)　[SHA-256 校验文件](https://github.com/NexUsGH17/wh-opencode/releases/download/v1.0/WH-OP-v1.0-Windows-x64.zip.sha256)
+**[下载 WH-OP v1.0 · Windows x64 主包，含语音](https://github.com/NexUsGH17/wh-opencode/releases/download/v1.0/WH-OP-v1.0-Windows-x64.zip)**　[版本说明](https://github.com/NexUsGH17/wh-opencode/releases/tag/v1.0)　[SHA-256 校验文件](https://github.com/NexUsGH17/wh-opencode/releases/download/v1.0/WH-OP-v1.0-Windows-x64.zip.sha256)
 
-请先从系统托盘退出旧版。将 ZIP 完整解压到新文件夹，保留其中的 `OpenCode` 文件夹，双击 **`WhaleFocus.exe`**。已内置 OpenCode 2.6.7，无需另装 Unity、Node.js 或 OpenCode。程序沿用 WhaleFocus 的本机存档与设置，首次使用请核对当前服务商和模型。
+请先从系统托盘退出旧版。将 ZIP 完整解压到新文件夹，保留其中的 `OpenCode` 和 `WhaleVoicePack` 文件夹，双击 **`WhaleFocus.exe`**。已内置 OpenCode 2.6.7，无需另装 Unity、Node.js 或 OpenCode。程序沿用 WhaleFocus 的本机存档与设置，首次使用请核对当前服务商和模型。
+
+## 大肥鱼本地朗读
+
+在「陪伴」点「试听 · 轻柔」听固定问候，再点「朗读  关」开启聊天朗读。继续点可选活泼、系统语音、已安装的 Piper 或关闭。「重听回复」不再请求模型。语音在本机合成，首次加载可能需要几十秒。前台普通聊天和主动搭话可以朗读，专注、切窗、免打扰和打开 Agent 时暂停语音。
+
+主包包含两种音色与 CPU 运行库，直接解压即可使用。兼容 CUDA 13 的 NVIDIA 显卡可选装 [朗读加速包](https://github.com/NexUsGH17/wh-opencode/releases/download/v1.0/WH-OP-v1.0-Voice-GPU-Windows-x64.zip)（[校验文件](https://github.com/NexUsGH17/wh-opencode/releases/download/v1.0/WH-OP-v1.0-Voice-GPU-Windows-x64.zip.sha256)）。退出程序，把加速包里的 `WhaleVoicePack` 与主包同名文件夹合并。确认 `WhaleVoicePack/Accelerator/torch` 存在后重新打开。移动或移除 Accelerator 目录可恢复 CPU 版。
+
+AI 合成音色来自 [@铭言sir 的 yu1 大肥鱼](https://modelscope.cn/models/seed200/MYSIR_DFY_YU1)，原模型和索引未改动，采用 CC BY-NC-SA 4.0。详见[语音说明与署名](docs/Voice.txt)及[本地构建说明](Tools/Voice/README.md)。
+
 
 ## 第一次用桌边 Agent
 
@@ -108,7 +117,7 @@ if ($LASTEXITCODE -ne 0) { throw "请检查 unity-build.log" }
 
 在 Windows 交互式桌面上，可运行 `.\Tools\BuildMusic.ps1 -Check` 检查媒体控制。测试会短暂创建一个静音媒体会话。
 
-输出文件为 `Build/WhaleFocus.exe`。要打包 WH-OP，请从 [OpenCode v2.6.7](https://github.com/anomalyco/opencode/releases/tag/v2.6.7) 下载 `opencode-windows-x64-baseline.zip`，核对[校验值](docs/OpenCode.txt)，将其中的 `opencode.exe` 放到本地的 `third_party/opencode/`。打包脚本会验证引擎、附上许可、读取 Modern Office 的 Readme.txt，解压校验发行包并输出 SHA-256 文件。不要将本地模型、登录信息或配置放入包中。
+输出文件为 `Build/WhaleFocus.exe`。要打包 WH-OP，请从 [OpenCode v2.6.7](https://github.com/anomalyco/opencode/releases/tag/v2.6.7) 下载 `opencode-windows-x64-baseline.zip`，核对[校验值](docs/OpenCode.txt)，将其中的 `opencode.exe` 放到本地的 `third_party/opencode/`。打包脚本会验证引擎、附上许可、读取 Modern Office 的 Readme.txt，解压校验发行包并输出 SHA-256 文件。语音发行包还需按 [Tools/Voice](Tools/Voice/README.md) 组装。不要将个人模型、登录信息或配置放入包中。
 
 ```powershell
 .\Tools\PackageBeta.ps1 -OpenCodeBinary .\third_party\opencode\opencode.exe -WorkDirectory $env:TEMP -OutputDirectory .\Build\Release

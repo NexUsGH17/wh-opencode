@@ -12,6 +12,13 @@ namespace WhaleFocus.Ai
     {
         readonly ConversationPace pace=new ConversationPace();
         LocalVoice voice;
+        YuReader yu;
+        Text previewVoice;
+        string lastReply;
+        string partial="";
+        bool skipPrime;
+        const int Soft=3, Bright=4;
+        bool Fish=>reading==Soft || reading==Bright;
         AiService ai;
         HudView hud;
         PomodoroCore core;
@@ -245,12 +252,14 @@ namespace WhaleFocus.Ai
             ai.RememberOpening(null);
             ai.CompanionStyle=enabledByUser&&chatter?Initiative.Style(ai.CharacterId):null;
         }
-        public void Silence(){reading=0;StopVoice();Refresh();}
+        public void Silence(){reading=0;StopVoice();yu.Dispose();Refresh();}
         string Activity()
         {
             if(Snoozing)return "免打扰 · 剩 "+Math.Ceiling((quietUntil-Time.realtimeSinceStartupAsDouble)/60)+" 分钟";
             if(FocusQuiet)return "专注期间暂停搭话和语音";
             if(voice.Listening)return "正在听写 · 再点一次停止";
+            if(yu.Loading)return "正在加载大肥鱼语音 · 首次约 20 秒";
+            if(yu.Busy && !(audioOut && audioOut.isPlaying))return yu.Waiting?"正在准备首句":"正在合成大肥鱼语音";
             if(Playing)return "正在朗读 · 可随时停止";
             if(!enabledByUser)return "主动搭话已关 · 输入 /quiet 可暂停语音";
             if(networkPaused)return "模型未响应 · 重新开启碎碎念可重试";
@@ -279,6 +288,7 @@ namespace WhaleFocus.Ai
                 enabledByUser=PlayerPrefs.GetInt(LocalKey,1)==1;
             }
             voice=new LocalVoice();
+            yu=new YuReader();
             ai.LocalControl=HandleControl;
             ai.CompletedUserTurn+=Learn;
             ai.UserSpoke+=OnUser;
@@ -291,7 +301,7 @@ namespace WhaleFocus.Ai
         }
 
         bool Configured => ai.provider!=null && ai.config!=null && !ai.config.IsPlan && !string.IsNullOrWhiteSpace(ai.config.apiKey);
-        bool Playing => voice.Busy || wave!=null || (audioOut && audioOut.isPlaying);
+        bool Playing => voice.Busy || yu.Busy || wave!=null || (audioOut && audioOut.isPlaying);
         bool Quiet => ProjectAgent.Open || !CanChatHere || !hud.isActiveAndEnabled || FocusQuiet || Snoozing ||
             SettingsPanel.IsOpen || StatsPanel.IsOpen || TodoPanel.IsOpen || ai.Busy ||
             ai.panel.Composing || (!ai.panel.Editing && HudView.IsTyping()) || Playing;
@@ -312,7 +322,8 @@ namespace WhaleFocus.Ai
                 sourceLabel.text=networkPaused?"LLM 碎碎念  重试":chatter?"LLM 碎碎念  开":"LLM 碎碎念  关";
                 stateLabel.text=Activity();
             }
-            readLabel.text=reading==0?"朗读  关":reading==1?"朗读  系统":"朗读  Piper";
+            readLabel.text=reading==0?"朗读  关":reading==1?"朗读  系统":reading==2?"朗读  Piper":reading==Soft?"大肥鱼 · 轻柔":"大肥鱼 · 活泼";
+            if(previewVoice)previewVoice.text=reading!=0?"试听音色":yu.Ready?"试听 · 轻柔":"试听 · 系统";
             listenLabel.text=voice.Listening?"停止听写":"听写一次";
             pace.Cooldown(Time.realtimeSinceStartupAsDouble);
             summary.text=chatter?"额外消耗 token · 近一小时 "+pace.Used+"/"+pace.Limit+" 次":"本地免费 · 开启 LLM 碎碎念消耗 token";
@@ -330,7 +341,35 @@ namespace WhaleFocus.Ai
         public void ToggleRead()
         {
             StopVoice();
-            reading=reading==0?1:reading==1 && voice.PiperReady?2:0;
+            reading=reading==0?(yu.Ready?Soft:1):reading==Soft?Bright:reading==Bright?1:reading==1 && voice.PiperReady?2:0;
+            if(Fish){
+                var error=yu.Warm();
+                if(error!=null)hud.ShowNotice(error);
+                else hud.ShowNotice((reading==Soft?"大肥鱼 · 轻柔":"大肥鱼 · 活泼")+"  ·  本地 AI 合成");
+            }else yu.Dispose();
+            Refresh();
+        }
+
+        public void BindVoice(Text preview){previewVoice=preview;Refresh();}
+
+        public void PreviewVoice()=>PlayOnce("今天想先做点什么？我陪你。",true);
+
+        public void Replay()
+        {
+            if(string.IsNullOrEmpty(lastReply)){hud.ShowNotice("还没有收到聊天回复");return;}
+            PlayOnce(lastReply);
+        }
+
+        void PlayOnce(string text,bool preview=false)
+        {
+            if(BlockSound){hud.ShowNotice("当前处于静默时段");return;}
+            if(voice.Listening || ai.Busy){hud.ShowNotice("等听写或回复结束后再试听");return;}
+            AbortCheckIn();
+            StopVoice();
+            int mode=reading!=0?reading:yu.Ready?Soft:1;
+            var sample=preview && (mode==Soft || mode==Bright)?yu.Greeting(mode==Bright):null;
+            if(sample!=null)PlaySpeech(sample,44100,text);
+            else StartReading(text,mode);
             Refresh();
         }
 
@@ -366,7 +405,21 @@ namespace WhaleFocus.Ai
         void AnimateChunk(string chunk)
         {
             if(!isActiveAndEnabled||!Application.isFocused||voice.Listening)return;
-            if(reading!=0 && !BlockSound)return;
+            if(reading!=0 && !BlockSound){
+                if(Fish && !skipPrime && !yu.Busy && !string.IsNullOrEmpty(chunk)){
+                    partial+=chunk;
+                    int k=partial.IndexOfAny(new[]{'。','？','！','!','?','\n'});
+                    if(k>=0 || partial.Length>=128){
+                        skipPrime=true;
+                        if(k>=0){
+                            var phrases=SpokenReply.Phrases(partial.Substring(0,k+1));
+                            if(phrases.Count>0)yu.Prime(phrases.Peek(),reading==Bright);
+                        }
+                        partial="";
+                    }
+                }
+                return;
+            }
             ai.Mouth.Feed(chunk);
         }
 
@@ -386,6 +439,8 @@ namespace WhaleFocus.Ai
         void Read(string text)
         {
             if(recent!=null && ThreadNote.Safe(text) && !ThreadNote.IsPlan(text))recentAnswer=text;
+            lastReply=text?.Length>4096?text.Substring(0,4096):text;
+            partial="";
             Read(text,true);
         }
 
@@ -396,13 +451,30 @@ namespace WhaleFocus.Ai
                 if(!streamed){ai.Mouth.Reset();ai.Mouth.Feed(text);}
                 return;
             }
-            StopVoice();
-            string error=voice.Begin(text,reading==2);
+            if(!streamed || !Fish || !yu.Waiting)StopVoice();
+            StartReading(text,reading);
+        }
+
+        void StartReading(string text,int mode)
+        {
+            string error=mode==Soft||mode==Bright?yu.Begin(text,mode==Bright):voice.Begin(text,mode==2);
             if(error!=null){hud.ShowNotice(error);ai.Mouth.Feed(text);}
-            else if(reading==1){
+            else if((mode==Soft || mode==Bright) && yu.Loading)hud.ShowNotice("大肥鱼语音正在加载，准备好后自动朗读");
+            else if(mode==1){
                 systemSpeech=true;
                 ai.Mouth.Feed(text.Length>350?text.Substring(0,350):text,350);
             }
+        }
+
+        void PlaySpeech(float[] samples,int rate,string phrase)
+        {
+            if(!audioOut)audioOut=gameObject.AddComponent<AudioSource>();
+            if(audioOut.clip)Destroy(audioOut.clip);
+            var clip=AudioClip.Create("Local voice",samples.Length,1,rate,false);
+            clip.SetData(samples,0);
+            audioOut.clip=clip;
+            audioOut.volume=.62f;
+            audioOut.Play();
         }
 
         void Play(string path)
@@ -423,6 +495,7 @@ namespace WhaleFocus.Ai
             systemSpeech=false;
             if(ai)ai.Mouth.Reset();
             voice?.Dispose();
+            yu?.Cancel();partial="";skipPrime=true;
             ClearWave();
             if(audioOut){audioOut.Stop();if(audioOut.clip)Destroy(audioOut.clip);audioOut.clip=null;}
         }
@@ -436,6 +509,8 @@ namespace WhaleFocus.Ai
             }
             bool listening=voice.Listening;
             voice.Poll(Draft,hud.ShowNotice,Play);
+            if(yu.Waiting && !ai.Busy)yu.Cancel();
+            yu.Poll(audioOut && audioOut.isPlaying,PlaySpeech,hud.ShowNotice);
             TickMouth();
             if(listening!=voice.Listening)Refresh();
             if(wave!=null && wave.isDone)
@@ -702,8 +777,9 @@ namespace WhaleFocus.Ai
             pace.Interrupted();pending.Cancel();
         }
 
-        void OnUser(){recent=recentAnswer=null;monologues=0;projectUntil=0;previousLine=lastLine=null;decision=null;returned=false;AbortCheckIn();StopVoice();pace.Reply();afterFocus=false;Refresh();}
+        void OnUser(){recent=recentAnswer=null;monologues=0;projectUntil=0;previousLine=lastLine=null;decision=null;returned=false;AbortCheckIn();StopVoice();skipPrime=false;if(Fish && !BlockSound)yu.Warm();pace.Reply();afterFocus=false;Refresh();}
         void ResetProvider(){
+            lastReply=null;
             lastChat=lastRound=default;streak=0;
             enabledByUser=!Application.isBatchMode&&PlayerPrefs.GetInt(LocalKey,1)==1;
             chatter=networkPaused=false;
@@ -737,7 +813,7 @@ namespace WhaleFocus.Ai
                 Refresh();
             }
         }
-        void OnDisable(){AbortCheckIn();StopVoice();pace.Pause();}
+        void OnDisable(){AbortCheckIn();StopVoice();yu?.Dispose();pace.Pause();}
         void OnDestroy()
         {
             if(ai){ai.CompanionStyle=null;ai.LocalControl=null;ai.CompletedUserTurn-=Learn;ai.UserSpoke-=OnUser;ai.Answered-=Read;ai.ReplyChunk-=AnimateChunk;ai.ProviderChanged-=ResetProvider;}
