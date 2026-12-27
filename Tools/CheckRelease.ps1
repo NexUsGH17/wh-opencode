@@ -25,7 +25,7 @@ function Invoke-WhaleCheck([string]$test,[string[]]$src){
     }
 }
 try {
-    Invoke-WhaleCheck CheckChatter @('Ai/UserAddress','Ai/CompanionMode','Ai/ChatTypes','Ai/ChatSession','Ai/KeyStore','Ai/Initiative','Ai/AgentWorkspace','Ai/WorkTally','Ai/PersonaTable','Ai/ConversationPace','CastGesture')
+    Invoke-WhaleCheck CheckChatter @('Ai/UserAddress','Ai/CompanionMode','Ai/SpokenReply','Ai/ChatTypes','Ai/ChatSession','Ai/KeyStore','Ai/Initiative','Ai/AgentWorkspace','Ai/WorkTally','Ai/PersonaTable','Ai/ConversationPace','CastGesture')
     Invoke-WhaleCheck CheckRelease @('Ai/UserAddress','Ai/KeyStore','PomodoroCore','PomodoroStore','Ai/ModelChoice','Ai/ChatTypes','Ai/ProviderConfig')
     Invoke-WhaleCheck CheckSpeechPlacement @('Ai/SpeechPlacement')
     Invoke-WhaleCheck CheckChat @('Ai/UserAddress','Ai/AiService','Ai/ModelChoice','Ai/ChatSession','Ai/IChatTransport','Ai/ChatTypes','Ai/ProviderConfig')

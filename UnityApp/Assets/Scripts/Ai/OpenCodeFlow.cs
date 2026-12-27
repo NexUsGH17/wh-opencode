@@ -36,6 +36,7 @@ namespace WhaleFocus.Ai
         internal string ApprovalText=>ticket?.Caption;
         internal string Headline {get;private set;}
         internal bool ToolWarning=>!string.IsNullOrEmpty(lastFailure)&&!Interrupted;
+        internal string StreamingText=>InEngine && Running && live.Length>0?live.ToString():null;
         internal string Counts=>progress.Caption;
         internal string[] Metrics=>progress.Lines;
         internal readonly WorkTally progress=new WorkTally();
@@ -66,7 +67,7 @@ namespace WhaleFocus.Ai
         }
         void ClearMetrics(){progress.Clear();Headline=null;lastFailure=null;refused=false;}
         internal void ModelChanged(){
-            if(Engine&&!working&&!NeedsReview){EndSession();previousGoal=previousAnswer=null;ClearStage();ClearMetrics();Summary=null;report.Clear();output.text="";Sync();}
+            if(!working&&!NeedsReview){EndSession();previousGoal=previousAnswer=null;ClearStage();ClearMetrics();Summary=null;report.Clear();Output="";Sync();}
         }
         internal void EngineStart(string goal,bool continuation)
         {
@@ -158,7 +159,7 @@ namespace WhaleFocus.Ai
                 var answer=live.ToString().Trim();
                 Interrupted=failed||answer.Length==0;
                 if(!Interrupted){
-                    Remember(answer);Brief=ToolWarning?lastFailure:ShortAnswer(answer);Completed?.Invoke();
+                    ChatResult=answer;Remember(answer);Brief=ToolWarning?lastFailure:ShortAnswer(answer);Completed?.Invoke();
                 }else Brief=refused?"这项请求没有获准，任务已停止。":lastFailure??"任务已停止，请查看工作记录。";
                 Headline=Brief;
                 Show("\n"+(Counts.Length>0?Counts+"\n":"")+(answer.Length>0?answer:Brief));
@@ -183,9 +184,7 @@ namespace WhaleFocus.Ai
                     live.Append(part.text);
                     if(!EngineReview){
                         Headline=ShortAnswer(live.ToString());
-                        output.text=report.ToString()+"\n"+live;
-                        output.rectTransform.sizeDelta=new Vector2(0,Math.Max(scroll.viewport.rect.height,output.preferredHeight+22));
-                        scroll.verticalNormalizedPosition=0;
+                        Output=report.ToString()+"\n"+live;
                         Sync();
                     }
                 }
@@ -301,18 +300,16 @@ namespace WhaleFocus.Ai
             working=ticket==null;AtDesk=true;
             Brief=ticket?.Prompt;Headline=Brief??"好，我接着做。";
             if(ticket!=null){
-                output.text="OpenCode    /    "+ticket.Prompt+"\n\n"+ticket.Detail;
-                output.rectTransform.sizeDelta=new Vector2(0,Math.Max(scroll.viewport.rect.height,output.preferredHeight+24));
-                Canvas.ForceUpdateCanvases();scroll.verticalNormalizedPosition=1;
+                Output="OpenCode    /    "+ticket.Prompt+"\n\n"+ticket.Detail;
             }else{Activity="继续处理";Show("已允许本次操作，等待实际结果。");}
             Sync();
         }
         void DecideTicket(bool yes){
-            if(ticket==null || (yes&&AtDesk))return;
+            if(ticket==null || (yes&&!CanApprove))return;
             try{
                 if(yes){
                     if(wire==null||wire.Edit!=edit||ai.provider!=previousEngineProvider ||
-                       wire.Root!=new AgentWorkspace(folder.text).Root)throw new IOException("项目或服务已切换");
+                       wire.Root!=new AgentWorkspace(FolderPath).Root)throw new IOException("项目或服务已切换");
                     if(ticket.Write)workspace.Snapshot(ticket.Path,ticket.Original,ticket.Undo.updated,ticket.New);
                     else if(ticket.Path!=null)workspace.EnginePath(ticket.Path,true);
                 }

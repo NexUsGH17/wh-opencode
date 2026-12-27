@@ -27,6 +27,10 @@ namespace UnityEngine {
     static class Application {public static bool isBatchMode=true;public static bool isFocused=true;public static string persistentDataPath=>throw new Exception();}
     static class Time {public static double realtimeSinceStartupAsDouble;public static float unscaledDeltaTime=1;}
     static class Debug {public static void LogWarning(string s){}}
+    class AudioClip:Obj {
+        public static AudioClip Create(string id,int n,int channels,int rate,bool loop)=>throw new Exception();
+        public void SetData(float[] data,int offset){}
+    }
     class AudioSource:Obj {
         public bool isPlaying;public float volume;public Obj clip;
         public void GetOutputData(float[] s,int c){}public void Play(){}public void Stop(){}
@@ -57,6 +61,16 @@ namespace WhaleFocus.Ai {
         public Phase phase;public bool Waiting;public bool Running=true;public int completedFocus,longBreakMinutes;public double Duration;
         public Action<int> FocusCompleted;public Action<Phase> PhaseChanged;
         public string PhaseLabel()=>phase.ToString();
+    }
+    class YuReader : IDisposable {
+        public bool Ready, Busy, Loading, Waiting;
+        public string Warm()=>null;
+        public string Prime(string s,bool lively)=>throw new Exception();
+        public string Begin(string s,bool lively)=>throw new Exception();
+        public float[] Greeting(bool lively)=>null;
+        public void Poll(bool playing,Action<float[],int,string> play,Action<string> notice){}
+        public void Cancel(){}
+        public void Dispose(){}
     }
     class LocalVoice {
         public bool Busy,Listening,PiperReady;

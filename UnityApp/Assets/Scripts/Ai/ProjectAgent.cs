@@ -3,7 +3,6 @@ using System.Text;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.UI;
 
 namespace WhaleFocus.Ai
 {
@@ -57,7 +56,7 @@ namespace WhaleFocus.Ai
         }
         void ClearStage()
         {
-            Activity=Brief=Target=lastFailure=null;
+            ChatResult=null; Activity=Brief=Target=lastFailure=null;
             Interrupted=Local=false;stepNumber=0;
         }
         void BeginStage(string action,string target,bool local)
@@ -80,30 +79,39 @@ namespace WhaleFocus.Ai
         public string Summary {get;private set;}
         public string Activity {get;private set;}
         public string ProjectName {get;private set;}
-        public bool Dock()
-        {
-            try
-            {
-                if(working||NeedsReview)return false;
-                SelectProject(new AgentWorkspace(folder.text));
-                AtDesk=true;Sync();return true;
-            }
-            catch(Exception e){Show(e.Message);return false;}
-        }
         public void Expand(){AtDesk=false;Sync();}
         public bool Submit(string text,bool followUp)
         {
             if(!AtDesk||working||NeedsReview||string.IsNullOrWhiteSpace(text)|| (followUp&&!HasHistory))return false;
-            task.text=text;
+            if(text.Length>1200)return false;
+            TaskText=text;
             StartTask(followUp);
             return true;
         }
-        public InputField folder,task;
-        public Text output,modeLabel,status;
-        public Button run,apply,mode,reject;
-        public ScrollRect scroll;
+        public string FolderPath { get; private set; } = "";
+        public string TaskText { get; private set; } = "";
+        public string Output { get; private set; } = "";
+        public string ChatResult { get; private set; }
+        public bool CanUndo => !working && !NeedsReview && edit && lastChange!=null && InScope;
+        public bool CanApprove => Open && NeedsReview && !AtDesk;
         public AiService ai;
-        public Button follow,undo,clear;
+
+        public bool Connect(string path)
+        {
+            if(working||NeedsReview)return false;
+            try{
+                var folder=new AgentWorkspace(path);
+                if(FolderPath!=folder.Root){
+                    ResetThread();
+                    FolderPath=folder.Root;
+                    edit=false;
+                }
+                SelectProject(folder);
+                AtDesk=true;Sync();return true;
+            }
+            catch(Exception e){Summary=e.Message;return false;}
+        }
+
         bool edit,working,reverting;
         string contextRoot,previousGoal,previousAnswer,requestGoal,proposalSummary;
         IChatProvider previousProvider,proposalProvider;
@@ -120,20 +128,16 @@ namespace WhaleFocus.Ai
         public void ResetThread()
         {
             if(working||NeedsReview)return;
-            ClearStage();Summary=null;Forget();task.text="";report.Clear();output.text="";Sync();
-        }
-        public void DirectoryChanged(string value)
-        {
-            if(!working && !NeedsReview){ClearStage();ProjectName=null;Summary=null;Forget();report.Clear();output.text="";Sync();}
+            ClearStage();Summary=null;Forget();TaskText="";report.Clear();Output="";Sync();
         }
         public void ReviewUndo()
         {
-            if(working||NeedsReview||!edit||lastChange==null||!InScope)return;
+            if(!CanUndo)return;
             try{
                 pending=workspace.Revert(lastChange);proposalProvider=ai?.provider;reverting=true;
-                ClearStage();Ask();report.Clear();Show(pending.Preview,false);
+                ClearStage();Ask();report.Clear();Show(pending.Preview);
             }
-            catch(Exception e){Show(e.Message);}
+            catch(Exception e){ClearStage();Interrupted=true;Brief=e.Message;Show(Brief);}
             Sync();
         }
         void Remember(string result)
@@ -142,7 +146,7 @@ namespace WhaleFocus.Ai
             previousAnswer=Clip(result,1500);
             previousProvider=ai.provider;
         }
-        public void FollowUp(){StartTask(true);}
+        public bool SendFromChat(string text) => Submit(text,CanFollow && !text.TrimStart().StartsWith("/"));
         AgentWorkspace workspace;
         AgentWorkspace.Proposal pending;
         UnityChatTransport transfer;
@@ -161,37 +165,29 @@ finish 用 message 给出中文结论。首句用不超过 30 字的自然口吻
 action 为 replace 时需要 path、before、after、message，先 read，before 为唯一原文，不含行号。after 是替换内容。
 action 为 create 时需要 path、after、message。after 为完整新文件。文本使用 JSON 转义，单次不超过 4000 字符。";
 
-        void OnEnable(){Open=true;Engine=OpenCodeWire.Available;Sync();if(output)Show("本地浏览无需密钥  ·  /list 目录   /read 路径   /lines 120 路径   /find 文本\n点执行开始新任务，点追问延续当前会话。关闭面板会清除会话和撤销记录。",false);Summary=null;}
-        void OnDisable(){Open=AtDesk=false;Cancel();ClearStage();Summary=null;Activity=null;Closed?.Invoke();Forget();edit=false;workspace=null;report.Clear();if(output)output.text="";if(task)task.text="";}
+        void OnEnable(){
+            Open=AtDesk=true;Engine=OpenCodeWire.Available;Sync();
+        }
+        void OnDisable(){
+            Open=AtDesk=false;Cancel();ClearStage();Summary=null;Forget();
+            edit=false;workspace=null;report.Clear();Output=TaskText="";
+            Closed?.Invoke();
+        }
         public void Close(){gameObject.SetActive(false);}
         public void ToggleMode(){if(working||NeedsReview)return;edit=!edit;ModelChanged();Sync();}
         void Sync()
         {
             Working=working;Reviewing=NeedsReview;
             Reading=working && Activity=="阅读文件";
-            if(!run)return;
-            bool idle=!working && !NeedsReview;
-            folder.interactable=task.interactable=run.interactable=mode.interactable=idle;
-            if(follow!=null)follow.interactable=idle&&HasHistory;
-            if(undo!=null)undo.interactable=idle&&edit&&lastChange!=null&&InScope;
-            if(clear!=null)clear.interactable=idle;
-            apply.interactable=NeedsReview&&!AtDesk;
-            reject.interactable=!idle;
-            modeLabel.text=edit?"改写模式":"只读规划";
-            status.text=EngineReview?"等待你确认":InEngine&&working?"OpenCode · 执行中":working?(Local?"本地浏览 · 可停止":"请求 "+stepNumber+" / 6 · 可停止"):pending!=null?(reverting?"确认写入将撤销上次修改":"等待审阅 · 尚未写入"):edit?"改写需逐次确认":"只读 · 不写入文件";
             Updated?.Invoke();
         }
 
-        void Show(string line,bool end=true)
+        void Show(string line)
         {
             if(report.Length>16000)report.Remove(0,report.Length-10000);
             Summary=Clip(line,260);
             report.AppendLine(line);
-            output.text=report.ToString();
-            float height=Mathf.Max(scroll.viewport.rect.height,output.preferredHeight+22);
-            output.rectTransform.sizeDelta=new Vector2(0,height);
-            Canvas.ForceUpdateCanvases();
-            scroll.verticalNormalizedPosition=end?0:1;
+            Output=report.ToString();
         }
 
         public void Cancel()
@@ -210,15 +206,16 @@ action 为 create 时需要 path、after、message。after 为完整新文件。
         public void Accept()
         {
             if(EngineReview){DecideTicket(true);return;}
-            if(pending==null || working || AtDesk)return;
+            if(pending==null || working || !CanApprove)return;
             bool changed=false;
             Interrupted=true;
             Brief="改动没有应用，请打开详情查看原因。";
             try{
                 if(!edit || !InScope || ai==null || proposalProvider!=ai.provider ||
-                   new AgentWorkspace(folder.text).Root!=workspace.Root){
+                   new AgentWorkspace(FolderPath).Root!=workspace.Root){
                     Show("目录或模型已切换，已丢弃旧提案。");return;
                 }
+                ChatResult=null;
                 workspace.Apply(pending);
                 changed=!reverting;
                 Interrupted=false;
@@ -235,21 +232,20 @@ action 为 create 时需要 path、after、message。after 为完整新文件。
             if(changed)Completed?.Invoke();
         }
 
-        public void Begin(){StartTask(false);}
         void StartTask(bool continuation)
         {
             if(working || NeedsReview)return;
-            ClearStage();Summary=null;report.Clear();output.text="";
+            ClearStage();Summary=null;report.Clear();Output="";
             try
             {
-                workspace=new AgentWorkspace(folder.text);
+                workspace=new AgentWorkspace(FolderPath);
                 SelectProject(workspace);
                 if(contextRoot!=workspace.Root){Forget();contextRoot=workspace.Root;}
-                string goal=task.text.Trim();
+                string goal=TaskText.Trim();
                 if(goal.Length==0){Show("请填写任务。");return;}
                 if(goal.StartsWith("/") && (!Engine || System.Text.RegularExpressions.Regex.IsMatch(goal,@"^/(list|find|read|lines)( |$)")))
                 {
-                    EndSession();ClearMetrics();
+                    EndSession();ClearMetrics();previousGoal=previousAnswer=null;
                     string[] local=goal.Split(new[]{' '},2);
                     string val=local.Length>1?local[1].Trim():"";
                     string action=local[0];
@@ -290,10 +286,10 @@ action 为 create 时需要 path、after、message。after 为完整新文件。
             try{
                 string result=action=="/list"?workspace.List(value):action=="/find"?workspace.Search(".",value):workspace.Read(value,from);
                 progress.Classify("local",action=="/find"?"search":action=="/list"?"other":"read","",value);progress.End("local",true,false);
-                Show(result,false);
-                Brief=action=="/list"?"我列好了目录，点开结果就能看。":
+                ChatResult=result;Show(result);
+                Brief=action=="/list"?"目录列好了。":
                     action=="/find"?(result=="没有匹配项"?"我没找到匹配的内容。":"找到匹配的内容了，位置在结果里。"):
-                    "我读过 "+Target+" 了，原文在结果里。";
+                    "我读过 "+Target+" 了。";
             }
             catch(Exception e){Interrupted=true;Brief="我没能读取，请检查路径和文件权限。";Show(e.Message);}
             finally{working=false;job=null;Sync();}
@@ -334,7 +330,7 @@ action 为 create 时需要 path、after、message。after 为完整新文件。
                     {Show(raw.Length>0?raw:"没有收到有效响应。");yield break;}
                     if(cmd.action=="finish"){
                         if(string.IsNullOrWhiteSpace(cmd.message)){Show("没有收到结论。");yield break;}
-                        Remember(cmd.message);Show(cmd.message);Brief=ShortAnswer(cmd.message);
+                        Remember(cmd.message);ChatResult=cmd.message;Show(cmd.message);Brief=ShortAnswer(cmd.message);
                         Completed?.Invoke();yield break;
                     }
                     string result;
@@ -353,7 +349,7 @@ action 为 create 时需要 path、after、message。after 为完整新文件。
                                 Ask();
                                 proposalSummary=cmd.path+" · "+Clip(cmd.message,450);
                                 report.Clear();
-                                Show("审核改动 · "+(cmd.message??"")+"\n\n"+pending.Preview,false);
+                                Show("审核改动 · "+(cmd.message??"")+"\n\n"+pending.Preview);
                                 yield break;
                             default: Show("未支持的操作，任务停止。");yield break;
                         }

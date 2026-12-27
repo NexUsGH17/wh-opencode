@@ -25,7 +25,7 @@ namespace WhaleFocus.Ai
             get
             {
                 for (int i = messages.Count - 1; i >= 0; i--)
-                    if (!messages[i].user) return messages[i].text;
+                    if (!messages[i].user && !messages[i].project) return messages[i].text;
                 return "";
             }
         }
@@ -35,7 +35,7 @@ namespace WhaleFocus.Ai
             get
             {
                 for (int i = messages.Count - 1; i >= 0; i--)
-                    if (messages[i].user) return messages[i].text;
+                    if (messages[i].user && !messages[i].project) return messages[i].text;
                 return "";
             }
         }
@@ -54,6 +54,14 @@ namespace WhaleFocus.Ai
 
         public event Action<string> OnSend;
         internal Func<string,bool> Intercept;
+        // A turn has one owner. A project message must never reach the chat transport,
+        // memory, retry handler, speech queue or user-address shortcuts.
+        internal Action<string> ProjectSend;
+        Bubble projectAnswer;
+        string chatDraft = "";
+        ScrollRect thread;
+        bool InProject => ProjectSend!=null;
+
         public event Action OnRetry;
 
         const int MaxStored = 30;
@@ -79,7 +87,7 @@ namespace WhaleFocus.Ai
 
         class Bubble
         {
-            public bool user;
+            public bool user, project;
             public bool waiting;
             public string text;
             public RectTransform root;
@@ -249,7 +257,7 @@ namespace WhaleFocus.Ai
             var btn = m.root.gameObject.AddComponent<Button>();
             btn.targetGraphic = m.bg;
             btn.onClick.AddListener(() => {
-                if(messages.Count>0 && messages[messages.Count-1]==m)OnRetry?.Invoke();
+                if(!InProject && messages.Count>0 && messages[messages.Count-1]==m)OnRetry?.Invoke();
             });
             m.retry = btn;
             m.label.color = UiTheme.Error;
@@ -263,10 +271,20 @@ namespace WhaleFocus.Ai
             if (speech != null) speech.Hide();
         }
 
+        bool dispatching;
         public void Send()
         {
             var text = InputText;
             if (string.IsNullOrWhiteSpace(text)) return;
+            if(InProject){
+                if(!string.IsNullOrEmpty(Input.compositionString))return;
+                // Selection changes can synchronously trigger onEndEdit again.
+                if(dispatching)return;
+                dispatching=true;
+                try { ProjectSend(text); }
+                finally { dispatching=false; }
+                return;
+            }
             // Keep a second draft intact while a stream owns the last bubble.
             if(Intercept?.Invoke(text)==true)return;
             AppendUser(text);
@@ -282,7 +300,7 @@ namespace WhaleFocus.Ai
         {
             bool enter = enterOverrideForTest ||
                          Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter);
-            if (!enter) return;
+            if (!enter || input.wasCanceled || !string.IsNullOrEmpty(Input.compositionString)) return;
             Send();
             refocus = true;   // 下一帧把焦点还给输入框，可连续输入
         }
@@ -316,7 +334,7 @@ namespace WhaleFocus.Ai
 
         // ---------------- 布局 ----------------
 
-        Bubble Add(bool assistant, string text, bool waiting)
+        Bubble Add(bool assistant, string text, bool waiting, bool project=false)
         {
             var root = MakeRect(assistant ? "Assistant" : "User", bubbleArea);
             root.anchorMin = root.anchorMax = Vector2.zero;
@@ -348,7 +366,7 @@ namespace WhaleFocus.Ai
 
             var m = new Bubble
             {
-                user = !assistant,
+                user = !assistant, project=project,
                 text = text,
                 root = root,
                 label = label,
@@ -357,10 +375,11 @@ namespace WhaleFocus.Ai
                 waiting = waiting,
             };
             messages.Add(m);
-            if (messages.Count > MaxStored)
+            if (messages.Count>MaxStored && (!project || messages.FindAll(m=>m.project).Count>MaxStored))
             {
-                var old = messages[0];
-                messages.RemoveAt(0);
+                int index=project?messages.FindIndex(item=>item.project):0;
+                var old = messages[index];
+                messages.RemoveAt(index);
                 if (old.root != null) Kill(old.root.gameObject);
             }
             Refresh(m);
@@ -377,7 +396,8 @@ namespace WhaleFocus.Ai
             bool assistant = !m.user;
             float padL = assistant ? 19f : 12f;
             const float padR = 12f;
-            float maxTextW = MaxBubbleWidth - padL - padR;
+            float limit=m.project?350f:MaxBubbleWidth;
+            float maxTextW = limit - padL - padR;
 
             m.label.alignment = m.user ? TextAnchor.UpperRight : TextAnchor.UpperLeft;
 
@@ -386,10 +406,10 @@ namespace WhaleFocus.Ai
             lr.pivot = new Vector2(0f, 1f);
             lr.sizeDelta = new Vector2(maxTextW, 20f);
 
-            m.label.text = m.waiting && string.IsNullOrEmpty(m.text) ? "…" : WrapCjk(m.text, maxTextW, m.label.fontSize);
+            m.label.text = m.waiting && string.IsNullOrEmpty(m.text) ? "…" : m.project ? m.text : WrapCjk(m.text, maxTextW, m.label.fontSize);
 
             float pw = Mathf.Min(Mathf.Ceil(m.label.preferredWidth)+1f, maxTextW);
-            float w = Mathf.Clamp(pw + padL + padR, 60f, MaxBubbleWidth);
+            float w = Mathf.Clamp(pw + padL + padR, 60f, limit);
             lr.sizeDelta = new Vector2(w - padL - padR, 20f);
 
             float h = Mathf.Max(36f, Mathf.Ceil(m.label.preferredHeight) + 16f);
@@ -448,6 +468,21 @@ namespace WhaleFocus.Ai
         void LayoutBubbles()
         {
             float y = 0f;
+            if(InProject){
+                int previous=0;
+                for(int i=messages.Count-1;i>=0;i--){
+                    var line=messages[i];
+                    bool show=line.project || ++previous<=MaxVisible;
+                    line.root.gameObject.SetActive(show);
+                    if(!show)continue;
+                    line.root.anchoredPosition=new Vector2(line.user?360-line.root.sizeDelta.x:0,y);
+                    y+=line.root.sizeDelta.y+8;
+                }
+                bubbleArea.sizeDelta=new Vector2(360,y);
+                bubbleArea.anchoredPosition=Vector2.zero;
+                if(thread)thread.StopMovement();
+                return;
+            }
             int shown = 0;
             for (int i = messages.Count - 1; i >= 0 && shown < MaxVisible; i--, shown++)
             {
@@ -489,7 +524,7 @@ namespace WhaleFocus.Ai
 
             bool focus = core != null && core.phase == Phase.Focus;
             // 专注态降到 0.55；悬停或正在输入时恢复
-            bool awake = !focus || barHovered || input.isFocused;
+            bool awake = InProject || !focus || barHovered || input.isFocused;
             inputGroup.alpha = Mathf.MoveTowards(inputGroup.alpha, awake ? 1f : 0.55f, Time.unscaledDeltaTime * 4f);
 
             // 空输入：底 0.55 / 字 0.6；有内容：0.92 / 1.0（每帧取当前主题，换色即跟随）
@@ -501,7 +536,7 @@ namespace WhaleFocus.Ai
             // 专注态也照常显示正在进行的对话（之前专注态一律 0，用户在专注时发消息永远看不到回复），
             // 只是闲置后淡出；有等待中的回复时不淡出
             bool pending = messages.Count > 0 && messages[messages.Count - 1].waiting;
-            float target = (!pending && idle > FadeAfter) ? 0f : 1f;
+            float target = (!InProject && !pending && idle > FadeAfter) ? 0f : 1f;
             float step = Time.unscaledDeltaTime / FadeTime;
             bubbleGroup.alpha = Mathf.MoveTowards(bubbleGroup.alpha, target, step);
         }
@@ -522,7 +557,94 @@ namespace WhaleFocus.Ai
             speech.AttachTo(SpeechBubble.HeadOf(actor));
         }
 
-        // Project reports are ephemeral. They never enter the chat thread.
+        internal void BeginProject(Action<string> send)
+        {
+            chatDraft=InputText;
+            refocus=false;
+            ProjectSend=send;
+            input.characterLimit=1200;
+            InputText="";
+            if(!thread){
+                var viewport=MakeRect("Thread",Root);
+                viewport.gameObject.AddComponent<RectMask2D>();
+                thread=viewport.gameObject.AddComponent<ScrollRect>();
+                thread.viewport=viewport;thread.horizontal=false;
+                thread.movementType=ScrollRect.MovementType.Clamped;
+                thread.scrollSensitivity=44;
+            }
+            thread.gameObject.SetActive(true);
+            bubbleArea.SetParent(thread.viewport,false);
+            thread.content=bubbleArea;
+            bubbleGroup.alpha=1;
+            ProjectSpace(100);
+            LayoutBubbles();
+            FocusInput();
+        }
+        internal void ProjectSpace(float bottom)
+        {
+            if(!thread||!InProject)return;
+            float room=((RectTransform)Root.parent).rect.height-Root.anchoredPosition.y-112;
+            Place(thread.viewport,Vector2.zero,Vector2.zero,new Vector2(0,bottom),
+                new Vector2(360,Mathf.Clamp(room-bottom,40,395)));
+        }
+        internal void ProjectPrompt(string hint,string button,bool locked)
+        {
+            placeholder.text=hint;
+            sendLabel.text=button;
+            sendBtn.interactable=!locked;
+        }
+        internal void FocusInput(){input.Select();input.ActivateInputField();}
+        internal void ProjectNote(string text)
+        {
+            projectAnswer=null;
+            Add(true,text,false,true);
+        }
+        internal void ProjectQuestion(string text)
+        {
+            projectAnswer=null;
+            Add(false,text,false,true);
+        }
+        internal void ProjectUpdate(string text)
+        {
+            if(!InProject||string.IsNullOrEmpty(text))return;
+            // Large tool output stays available unabridged in the inline record.
+            if(text.Length>850)text=text.Substring(0,840)+"…\n点「记录」查看全部";
+            if(projectAnswer==null)projectAnswer=Add(true,text,false,true);
+            else if(projectAnswer.text!=text){
+                projectAnswer.text=text;
+                Refresh(projectAnswer);
+            }
+        }
+        internal void ClearProject()
+        {
+            projectAnswer=null;
+            for(int i=messages.Count-1;i>=0;i--){
+                if(!messages[i].project)continue;
+                var item=messages[i].root.gameObject;
+                item.SetActive(false);Kill(item);messages.RemoveAt(i);
+            }
+            LayoutBubbles();
+        }
+        internal void EndProject()
+        {
+            if(!InProject)return;
+            ClearProject();
+            ProjectSend=null;
+            thread.StopMovement();thread.content=null;
+            bubbleArea.SetParent(Root,false);
+            thread.gameObject.SetActive(false);
+            Place(bubbleArea,Vector2.zero,Vector2.zero,new Vector2(0,54),new Vector2(360,200));
+            input.characterLimit=200;
+            ProjectPrompt("说点什么…","发送",false);
+            InputText=chatDraft;
+            chatDraft="";
+            sendBtn.interactable=true;
+            lastActivity=Time.unscaledTime;
+            LayoutBubbles();
+            ProjectLine(null);
+        }
+
+        // Only the spoken summary appears above the character.
         internal void ProjectLine(string line)
         {
             if(string.IsNullOrEmpty(line)){if(speech)speech.Hide();return;}
