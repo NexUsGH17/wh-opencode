@@ -583,7 +583,12 @@ namespace WhaleFocus.Ai
         internal void ProjectSpace(float bottom)
         {
             if(!thread||!InProject)return;
-            float room=((RectTransform)Root.parent).rect.height-Root.anchoredPosition.y-112;
+            float canvasHeight=((RectTransform)Root.parent).rect.height;
+            // Keep task history beneath the 3D monitor. The scroll view retains
+            // older bubbles. Expanded review/options have their own controls.
+            float room=Mathf.Min(canvasHeight-112,canvasHeight*.35f)-Root.anchoredPosition.y;
+            bool expanded=bottom>=300;
+            if(thread.gameObject.activeSelf==expanded)thread.gameObject.SetActive(!expanded);
             Place(thread.viewport,Vector2.zero,Vector2.zero,new Vector2(0,bottom),
                 new Vector2(360,Mathf.Clamp(room-bottom,40,395)));
         }
