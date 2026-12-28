@@ -2,7 +2,9 @@ Shader "WhaleFocus/WideDisplay"
 {
     Properties
     {
-        _MainTex ("Codex or task", 2D) = "black" {}
+        _AgentTex ("Agent view", 2D) = "black" {}
+        _AgentActive ("Show Agent", Float) = 0
+        _MainTex ("Codex", 2D) = "black" {}
         _Desktop ("Panorama", 2D) = "black" {}
         _Secondary ("Optional left image", 2D) = "black" {}
         _ShowSecondary ("Show left image", Float) = 0
@@ -18,8 +20,8 @@ Shader "WhaleFocus/WideDisplay"
             #pragma fragment frag
             #pragma target 3.0
             #include "UnityCG.cginc"
-            sampler2D _MainTex, _Desktop, _Secondary;
-            float _ShowSecondary, _PanelRatio;
+            sampler2D _AgentTex, _MainTex, _Desktop, _Secondary;
+            float _AgentActive, _ShowSecondary, _PanelRatio;
             struct Vertex { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
             Vertex vert(appdata_base v)
             {
@@ -44,7 +46,8 @@ Shader "WhaleFocus/WideDisplay"
             half4 frag(Vertex i) : SV_Target
             {
                 float2 uv = i.uv;
-                // Keep both the wallpaper and the live task text at their
+                if (_AgentActive > .5) return half4(tex2D(_AgentTex,uv).rgb,1);
+                // Keep both the wallpaper and the Codex window at their
                 // native aspect. Smaller panels use a single larger work area.
                 float2 crop=float2((uv.x-.36)*(_PanelRatio/(32.0/9.0))+.36,uv.y);
                 half3 c = tex2D(_Desktop,crop).rgb;

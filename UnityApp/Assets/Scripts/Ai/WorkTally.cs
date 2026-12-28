@@ -8,6 +8,14 @@ namespace WhaleFocus.Ai
         readonly Dictionary<string,string> kinds=new Dictionary<string,string>();
         readonly HashSet<string> done=new HashSet<string>();
         readonly int[] count=new int[6];
+        static readonly string[] Labels={"命令","图像","读取","写入","搜索","网页"};
+        internal string Compact{
+            get{
+                var items=new List<string>();
+                for(int i=0;i<count.Length;i++)if(count[i]>0)items.Add(Labels[i]+" "+count[i]);
+                return string.Join("  ",items);
+            }
+        }
         internal int Total=>done.Count;
         internal string[] Lines{get;private set;}=new string[6];
         internal string Caption=>string.Join("　",Array.FindAll(Lines,x=>!string.IsNullOrEmpty(x)));

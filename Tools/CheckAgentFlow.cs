@@ -86,12 +86,14 @@ namespace WhaleFocus.Ai{
         if(ProjectAgent.Reading)sawRead=true;
     };
     Check(p.Connect(root) && ProjectAgent.AtDesk,"dock");
+    Check(p.ScreenView().State=="就绪","screen ready");
     Check(!p.Submit("why",true),"no implicit history");
     Check(p.Submit("/find count",false),"desk local");Check(fake.count==0 && p.Output.Contains("test.cs"),"local");
     Check(p.Brief.Contains("匹配")&&!p.Brief.Contains("const")&&p.Local,"no local contents on stage");
     Check(ProjectAgent.ShortAnswer("有三个结果。\n/path/file.cs:2")=="有三个结果。","one sentence");
     Check(!ProjectAgent.ShortAnswer("api_key=sample_private_text").Contains("sample"),"no credential in speech");
     p.Expand();
+    Check(p.ScreenView().State=="已完成" && !p.ScreenView().Task.Contains("count") && !p.ScreenView().Message.Contains("test.cs"),"no local query or file contents");
     task="adjust";
     string edit="{\"action\":\"replace\",\"path\":\"test.cs\",\"before\":\"count=3\",\"after\":\"count=4\"}";
     fake.commands.Enqueue(edit);
@@ -103,6 +105,7 @@ namespace WhaleFocus.Ai{
      fake.commands.Enqueue("{\"action\":\"read\",\"path\":\"test.cs\"}");
      fake.commands.Enqueue(edit);
      p.ShowDesk();p.Submit(task,false);Check(ProjectAgent.AtDesk && !p.CanApprove && p.Output.Contains("- count=3") && File.ReadAllText(f).Contains("3"),"review");
+     Check(p.ScreenView().State=="待确认" && p.ScreenView().Message.Contains("test.cs") && !p.ScreenView().Message.Contains("count"),"safe screen preview");
      Check(!p.Connect(root) && !p.Submit("overlap",false),"review lock");
      p.Accept();Check(p.NeedsReview && File.ReadAllText(f).Contains("3"),"no offscreen approval");
      Check(p.Brief.Contains("test.cs") && p.Brief.Contains("吗") && !p.Brief.Contains("count"),"ask before edit");
@@ -112,11 +115,14 @@ namespace WhaleFocus.Ai{
     Check(sawWork && sawReview && sawRead && finished==1,"activity and commit");
     Check(ProjectAgent.Pose(true) && !ProjectAgent.Pose(false),"timer restored");
     p.ReviewUndo();Check(p.NeedsReview && ProjectAgent.AtDesk && p.Brief.Contains("撤销") && !p.CanApprove && File.ReadAllText(f).Contains("4"),"undo review");
+    Check(p.ScreenView().State=="撤销确认","undo screen");
     p.Expand();p.Accept();Check(File.ReadAllText(f).Contains("3") && !p.CanUndo,"undo");
+    Check(p.ScreenView().State=="已撤销","undo result");
     task="/lines 1 test.cs";p.ShowDesk();p.Submit(task,false);Check(p.Output.Contains("count"),"lines");
     string done="{\"action\":\"finish\",\"message\":\"CONTEXT\"}";
     fake.commands.Enqueue(done);Check(p.Submit("first",false)&&finished==2,"desk finish");
     fake.commands.Enqueue(done);Check(p.SendFromChat("why"),"automatic chat follow");
+    Check(p.ScreenView().Task=="why","follow-up on monitor");
     Check(fake.goal.Contains("CONTEXT") && fake.goal.Contains("first"),"follow");
     task="fresh";fake.commands.Enqueue(done);p.ShowDesk();p.Submit(task,false);Check(fake.goal=="fresh","isolation");
     fake.commands.Enqueue("{\"action\":\"read\",\"path\":\"test.cs\"}");
@@ -131,7 +137,9 @@ namespace WhaleFocus.Ai{
     fake.commands.Enqueue("{\"action\":\"create\",\"path\":\"note.txt\",\"after\":\"draft\"}");
     p.ShowDesk();p.Submit(task,false);Check(p.NeedsReview&&p.Brief.Contains("新建")&&!File.Exists(Path.Combine(root,"note.txt")),"ask before creating");
     p.Cancel();Check(!p.NeedsReview && p.Interrupted,"reject creation");
-    p.ResetThread();Check(p.Brief==null&&p.Target==null&&p.Summary==null,"clear stage");
+    Check(p.ScreenView().State=="已停止","cancel on screen");
+    p.ResetThread();Check(p.ScreenView().Task=="等待任务","new screen session");
+    Check(p.Brief==null&&p.Target==null&&p.Summary==null,"clear stage");
     Console.WriteLine("MOCK PASS scene reports, explicit review, desk, activity, local, plan, chained tools, reject, approve, undo, lines, follow, isolation, six-step cap");
    }finally{File.Delete(f);Directory.Delete(root);}
   }

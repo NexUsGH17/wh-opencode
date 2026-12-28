@@ -32,7 +32,7 @@ namespace WhaleFocus.Ai
         {
             ProjectName=FileLabel(w.Root.TrimEnd('/','\\'),"项目");
         }
-        // Only short labels go to the shared monitor. Tool results, search terms,
+        // Only short labels go to the shared monitor. Tool results, local search terms,
         // absolute paths and patch contents stay in the review panel.
         static string FileLabel(string path,string fallback)
         {
@@ -54,6 +54,73 @@ namespace WhaleFocus.Ai
             if(text.Length<=35)return text;
             return fallback;
         }
+        // Agent-only view. No chat panel, ordinary messages, drafts, file
+        // contents, permission diffs, raw commands or tool output.
+        internal readonly struct ScreenFrame
+        {
+            public readonly string Source,Project,State,Task,Message,Footer,Compact;
+            public readonly int Tone;
+            internal ScreenFrame(string source,string project,string state,string task,string message,string footer,string compact,int tone){
+                Source=source;Project=project;State=state;Task=task;Message=message;Footer=footer;Compact=compact;Tone=tone;
+            }
+        }
+        static readonly System.Text.RegularExpressions.Regex MonitorPath =
+            new System.Text.RegularExpressions.Regex(@"(?:[a-zA-Z]:[\\/]|\\\\|https?://|(?:^|\s)/)[^\s，。！？；、]+",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        static readonly System.Text.RegularExpressions.Regex MonitorSpace =
+            new System.Text.RegularExpressions.Regex(@"[\s\p{Cf}\p{Cc}]+");
+        static string ScreenText(string value,string fallback)
+        {
+            if(string.IsNullOrWhiteSpace(value)||AgentWorkspace.SensitiveText(value))return fallback;
+            var line=MonitorPath.Replace(value,"…");
+            line=MonitorSpace.Replace(line," ").Trim(' ','#','*',(char)96);
+            return line.Length==0||line=="…"?fallback:line;
+        }
+        internal ScreenFrame ScreenView()
+        {
+            bool ready=!string.IsNullOrEmpty(ProjectName);
+            bool idle=!Running&&!NeedsReview&&Brief==null&&Summary==null;
+            string source=Local?"本地工具":Engine?"OpenCode":"内置助手";
+            string mode=Editing?"改写":"只读";
+            string state,task,line,footer,small="";
+            int tone=0; // idle, working, done, permission, stopped
+            if(idle){
+                state=ready?"就绪":"待连接";
+                task=ready?"等待任务":"Agent";
+                line=ready?"在聊天框发送任务":"请选择项目文件夹";
+                footer=ready?"本地浏览   /list    /read    /find":"仅在 Agent 模式显示任务";
+            }else{
+                task=Local?"本地浏览  /  "+(TaskText.Split(' ')[0]):ScreenText(TaskText,"项目任务");
+                if(NeedsReview){
+                    state=Reverting?"撤销确认":"待确认";tone=3;
+                    if(Reverting)task="撤销修改";
+                    if(ticket!=null && ticket.Path!=null){
+                        line=(ticket.Write?(ticket.New?"新建":"修改"):"查看图像")+"   "+FileLabel(ticket.Path,"文件");
+                    }else line=Brief??"请核对本次请求";
+                }else if(Running){
+                    state="进行中";tone=1;
+                    var activity=Activity??"处理任务";
+                    string target=Target==ProjectName?"":Target;
+                    string stream=StreamingText;
+                    if(!string.IsNullOrEmpty(target))line=activity+"   "+target;
+                    else if(!string.IsNullOrEmpty(stream))line=ScreenText(stream,activity+"…");
+                    else line=activity+"…";
+                }else if(Interrupted||ToolWarning||Brief==null){
+                    state=Interrupted?"已停止":ToolWarning?"请核对":"未执行";tone=4;
+                    line=ToolWarning?"操作未完成，请查看记录":Interrupted?"任务已停止，请查看记录":"请查看聊天框中的说明";
+                }else{
+                    state="已完成";tone=2;
+                    line=ScreenText(Brief,"结果已发送到聊天框");
+                    if(Brief.StartsWith("已撤销")){state="已撤销";task="撤销修改";}
+                }
+                footer=Counts;
+                if(!string.IsNullOrEmpty(footer))small=progress.Compact;
+                else if(NeedsReview)footer="请在聊天框核对后决定";
+                else if(Running&&!Engine&&!Local)footer="第 "+Step+" / 6 步";
+                else footer=Running?"正在处理":tone==4?"详情见任务记录":CanFollow?"可在聊天框继续追问":"详情见任务记录";
+            }
+            return new ScreenFrame(source,ready?ProjectName+"  /  "+mode:mode,state,task,line,footer,small,tone);
+        }
+
         void ClearStage()
         {
             ChatResult=null; Activity=Brief=Target=lastFailure=null;
